@@ -49,6 +49,7 @@ Per render:
 - correct duration,
 - correct resolution/aspect ratio,
 - no black opening frame,
+- vertical outputs from letterboxed sources: no black band at top or bottom (the reframe used `edit_decisions.metadata.source_crop`),
 - hook appears on time,
 - subtitles render correctly,
 - audio is present and consistent.

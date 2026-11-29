@@ -155,24 +155,162 @@ def detect_shots(path: str, duration: float, threshold: float = SCENE_THRESHOLD,
 
 
 def sample_gray_frames(path: str, duration: float, fps: float = 4.0,
-                       max_frames: int = 1500) -> tuple[np.ndarray, float]:
-    """Decode the video once to small gray frames. Returns (frames[N,H,W], fps)."""
+                       max_frames: int = 1500, pre_crop: dict | None = None) -> tuple[np.ndarray, float]:
+    """Decode the video once to small gray frames. Returns (frames[N,H,W], fps).
+
+    ``pre_crop`` (``{x, y, w, h}`` source px, e.g. a letterbox crop) is applied first.
+    """
     fps = min(fps, max_frames / max(duration, 1.0))
     fps = max(fps, 0.05)
-    # probe size
-    pr = subprocess.run(
-        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
-         "-of", "csv=p=0", path], capture_output=True, text=True)
-    sw, sh = (int(v) for v in pr.stdout.strip().split(",")[:2])
+    if pre_crop:
+        sw, sh = int(pre_crop["w"]), int(pre_crop["h"])
+    else:
+        pr = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+             "-of", "csv=p=0", path], capture_output=True, text=True)
+        sw, sh = (int(v) for v in pr.stdout.strip().split(",")[:2])
     aw = ANALYSIS_W
     ah = max(2, int(round(aw * sh / sw / 2)) * 2)
+    pre = crop_filter(pre_crop) + "," if pre_crop else ""
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-an",
-           "-vf", f"fps={fps},scale={aw}:{ah}:flags=area,format=gray",
+           "-vf", f"{pre}fps={fps},scale={aw}:{ah}:flags=area,format=gray",
            "-f", "rawvideo", "-"]
     p = subprocess.run(cmd, capture_output=True)
     buf = np.frombuffer(p.stdout, dtype=np.uint8)
     n = buf.size // (aw * ah)
     return buf[: n * aw * ah].reshape(n, ah, aw), fps
+
+
+# ---------------------------------------------------------------- letterbox
+LETTERBOX_LIMIT = 24          # cropdetect black limit (8-bit luma; a row is "black" if its mean <= this)
+LETTERBOX_MIN_FRACTION = 0.04  # a side is cut only if its bar is >= 4 % of that dimension
+LETTERBOX_SAMPLES = 7         # segments probed across the clip
+LETTERBOX_SEGMENT = 1.0       # seconds per probed segment
+LETTERBOX_MIN_KEEP = 0.5      # never keep less than 50 % of a dimension (dark footage, not bars)
+_CROPDETECT_RE = re.compile(r"crop=(-?\d+):(-?\d+):(-?\d+):(-?\d+)")
+
+
+def parse_cropdetect(stderr: str, instance: str | None = None) -> tuple[int, int, int, int] | None:
+    """Last valid ``crop=w:h:x:y`` of a cropdetect log (all-black frames give w/h <= 0).
+
+    ``instance`` keeps only lines of the filter instance ``cropdetect@<instance>``.
+    """
+    if instance is not None:
+        tag = f"[cropdetect@{instance} "
+        stderr = "\n".join(ln for ln in stderr.splitlines() if tag in ln)
+    last = None
+    for m in _CROPDETECT_RE.finditer(stderr):
+        w, h, x, y = (int(v) for v in m.groups())
+        if w > 0 and h > 0 and x >= 0 and y >= 0:
+            last = (w, h, x, y)
+    return last
+
+
+def _floor_even(v: float) -> int:
+    return max(0, int(v) // 2 * 2)
+
+
+def letterbox_box(samples: list[tuple[int, int, int, int] | None], src_w: int, src_h: int,
+                  min_fraction: float = LETTERBOX_MIN_FRACTION) -> dict[str, int] | None:
+    """Kept region from per-segment cropdetect results ``(w, h, x, y)``.
+
+    Each bar (top/bottom/left/right) is the median over segments, floored to an
+    even number of pixels (never cuts picture), and dropped when it is smaller
+    than ``min_fraction`` of that dimension.  Returns ``{x, y, w, h, top,
+    bottom, left, right}`` in source pixels, or None when nothing is cut.
+    """
+    valid = [s for s in samples if s is not None and s[0] > 0 and s[1] > 0]
+    if not valid or src_w <= 0 or src_h <= 0:
+        return None
+    med = lambda vals: float(np.median(np.array(vals, dtype=float)))  # noqa: E731
+    bars = {
+        "top": med([s[3] for s in valid]),
+        "bottom": med([src_h - (s[3] + s[1]) for s in valid]),
+        "left": med([s[2] for s in valid]),
+        "right": med([src_w - (s[2] + s[0]) for s in valid]),
+    }
+    out: dict[str, int] = {}
+    for side, v in bars.items():
+        dim = src_h if side in ("top", "bottom") else src_w
+        v = _floor_even(v)
+        out[side] = v if v >= min_fraction * dim else 0
+    w = src_w - out["left"] - out["right"]
+    h = src_h - out["top"] - out["bottom"]
+    w -= w % 2
+    h -= h % 2
+    if not any(out.values()) or w < LETTERBOX_MIN_KEEP * src_w or h < LETTERBOX_MIN_KEEP * src_h:
+        return None
+    return {"x": out["left"], "y": out["top"], "w": w, "h": h, **out}
+
+
+def cropdetect_samples(path: str, duration: float, samples: int = LETTERBOX_SAMPLES,
+                       segment: float = LETTERBOX_SEGMENT,
+                       limit: int = LETTERBOX_LIMIT) -> list[tuple[int, int, int, int] | None]:
+    """Run ``ffmpeg cropdetect`` on ``samples`` short segments spread over the clip.
+
+    ``reset=0`` makes each segment report the union of its frames, so a dark
+    frame inside the segment cannot shrink the box.
+
+    Top/bottom bars are measured on the central half of the width and left/right
+    bars on the central half of the height: cropdetect treats a row as picture
+    when its mean luma exceeds ``limit``, so a bright channel logo in a corner of
+    a bar would otherwise make the whole bar look like picture.
+    """
+    duration = max(float(duration or 0.0), 0.0)
+    n = max(1, samples if duration > segment * 2 else 1)
+    seg = min(segment, duration) if duration > 0 else segment
+    out: list[tuple[int, int, int, int] | None] = []
+    for k in range(n):
+        t = max(0.0, (k + 0.5) / n * duration - seg / 2) if duration > 0 else 0.0
+        cd = f"limit={limit}:round=2:reset=0"
+        graph = (f"[0:v]split=2[a][b];"
+                 f"[a]crop=iw/2:ih:iw/4:0,cropdetect@v={cd}[va];"
+                 f"[b]crop=iw:ih/2:0:ih/4,cropdetect@h={cd}[vb]")
+        cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-ss", f"{t:.3f}", "-t", f"{seg:.3f}", "-i", path,
+               "-an", "-filter_complex", graph,
+               "-map", "[va]", "-f", "null", "-", "-map", "[vb]", "-f", "null", "-"]
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.SubprocessError):
+            out.append(None)
+            continue
+        v = parse_cropdetect(p.stderr, "v")  # y, h valid (full height)
+        h = parse_cropdetect(p.stderr, "h")  # x, w valid (full width)
+        out.append((h[0], v[1], h[2], v[3]) if v and h else None)
+    return out
+
+
+def detect_letterbox(path: str, duration: float, src_w: int, src_h: int,
+                     min_fraction: float = LETTERBOX_MIN_FRACTION,
+                     samples: int = LETTERBOX_SAMPLES) -> dict[str, Any]:
+    """Detect letterbox/pillarbox bars. Always returns a report dict.
+
+    ``applied`` is True when a crop should be done before reframing; then
+    ``crop_px`` = ``{x, y, w, h}`` (source pixels) and ``crop_rel`` = the same as
+    fractions of the source (usable as ``thumbnail_compose.background_crop``).
+    """
+    raw = cropdetect_samples(path, duration, samples)
+    box = letterbox_box(raw, src_w, src_h, min_fraction)
+    report: dict[str, Any] = {
+        "applied": box is not None, "source": f"{src_w}x{src_h}", "min_fraction": min_fraction,
+        "samples": [list(s) if s else None for s in raw],
+    }
+    if box:
+        report["bars_px"] = {k: box[k] for k in ("top", "bottom", "left", "right")}
+        report["crop_px"] = {k: box[k] for k in ("x", "y", "w", "h")}
+        report["crop_rel"] = {
+            "x": round(box["x"] / src_w, 4), "y": round(box["y"] / src_h, 4),
+            "w": round(box["w"] / src_w, 4), "h": round(box["h"] / src_h, 4),
+        }
+        report["ffmpeg_crop"] = f"crop={box['w']}:{box['h']}:{box['x']}:{box['y']}"
+    return report
+
+
+def crop_filter(box: dict | None) -> str:
+    """``crop=w:h:x:y`` for a ``crop_px`` box, or ``""``."""
+    if not box:
+        return ""
+    return f"crop={box['w']}:{box['h']}:{box['x']}:{box['y']}"
 
 
 MIN_RUN_SECONDS = 2.0       # crop/fit runs shorter than this are absorbed (no flicker)
@@ -293,13 +431,17 @@ def crop_chain(i: int, decision: dict, crop_w: int, crop_h: int, out_w: int, out
 
 
 def build_filter_graph(decisions: list[dict], crop_w: int, crop_h: int, out_w: int, out_h: int,
-                       fit_scale: float, fit_y: float, src_w: int = 0) -> str:
+                       fit_scale: float, fit_y: float, src_w: int = 0, pre_crop: dict | None = None) -> str:
+    """``pre_crop`` (letterbox crop, source px) is applied to the input before any shot chain;
+    then ``src_w``/``crop_w``/``crop_h`` are in the cropped frame's pixels."""
     n = len(decisions)
     parts = []
+    pre = crop_filter(pre_crop) or "null"
     if n == 1:
-        parts.append("[0:v]null[in0]")
+        parts.append(f"[0:v]{pre}[in0]")
     else:
-        parts.append("[0:v]split=%d%s" % (n, "".join(f"[in{i}]" for i in range(n))))
+        lead = "" if pre == "null" else pre + ","
+        parts.append("[0:v]%ssplit=%d%s" % (lead, n, "".join(f"[in{i}]" for i in range(n))))
     for i, d in enumerate(decisions):
         tr = f"start={d['start']}" + ("" if i == n - 1 else f":end={d['end']}")
         parts.append(f"[in{i}]trim={tr},setpts=PTS-STARTPTS[s{i}]")

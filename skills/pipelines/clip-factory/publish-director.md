@@ -57,7 +57,7 @@ Store in `publish_log.metadata`:
 
 Before packaging, make one **real thumbnail image** (required; a concept alone is not enough). Read and follow `skills/creative/thumbnail-design.md`: background choice, the `thumbnail_compose` call, the `Brand:` block of the run prompt (logo position, `cover_ai_watermark`) and the small-size self-check. Aspect follows the delivered video: 9:16 (1080x1920) when the render is vertical, 16:9 (1280x720) otherwise. Pass the image as `thumbnail_path` and the concept (`background_source`, `prompt`, `headline`, `warnings`) as `thumbnail_concept` to `export_bundle`, with `category_id` (default `"27"`) and `default_language`, so `metadata/youtube.json` points at the image.
 
-For this pipeline: real frame from the **source** or the reframed clip **before captions and hook titles are burned in**; cut letterbox bars and the source channel's logo with `background_crop`/`focus`. Shorts and vertical clips get a **9:16** thumbnail. One thumbnail for the top-ranked (main) clip is enough unless the brief asks for one per clip; pass it to `export_bundle` for that clip.
+For this pipeline: real frame from the **source** or the reframed clip **before captions and hook titles are burned in**; cut letterbox bars and the source channel's logo with `background_crop`/`focus` (for a source frame use `edit_decisions.metadata.source_crop[<clip_id>].crop_rel`, the region the reframe already cut; a frame of the reframed clip needs no crop). Shorts and vertical clips get a **9:16** thumbnail. One thumbnail for the top-ranked (main) clip is enough unless the brief asks for one per clip; pass it to `export_bundle` for that clip.
 
 ## Common Pitfalls
 

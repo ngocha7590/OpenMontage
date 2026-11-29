@@ -25,6 +25,13 @@ Use:
 - `1:1` when speaker plus context both matter,
 - `16:9` when slides, demos, or multi-speaker width are essential.
 
+**Detect letterbox first (every horizontal source, before any 9:16 reframe).** Trailers, films and re-uploads are often letterboxed (picture e.g. y 130-950 of 1080) with a channel logo inside the black bar; reframing the full frame keeps both bars in the vertical clip (~470 of 1920 px black).
+
+- `auto_reframe` does it itself (`letterbox: "auto"`, default): `ffmpeg cropdetect` on 7 short segments of the trimmed clip (top/bottom measured on the central half of the width so a corner logo does not count as picture), median per side, floored to even px; a side is cut only when its bar is >= 4 % (`letterbox_min_fraction`). The crop happens before face tracking / content analysis, so a logo inside the bar disappears with it. Result: `data.letterbox` (`applied`, `bars_px`, `crop_px` {x,y,w,h} source px, `crop_rel` {x,y,w,h} fractions, `ffmpeg_crop`), also in `<output>.reframe.json` for `content_aware`/`fit_blur`.
+- `shorts_layout` does not detect bars. For a letterboxed source, get the same report with `python -c "from tools.video._content_reframe import detect_letterbox as d; import json; print(json.dumps(d('clip.mp4', 30.8, 1920, 1080)))"` (clip path, duration s, width, height of the trimmed clip) and cut the trimmed clip with its `ffmpeg_crop` (`ffmpeg -i clip.mp4 -vf <ffmpeg_crop> -c:a copy clip_lb.mp4`) before `shorts_layout`.
+- Record the region per clip in `edit_decisions.metadata.source_crop` (`{"<clip_id>": {"crop_px": ..., "crop_rel": ..., "source": "1920x1080"}}`; `null`/`applied: false` when there are no bars). The thumbnail (publish stage) reuses `crop_rel` as `thumbnail_compose.background_crop` for frames taken from the source.
+- Check one output frame: no black band at the top or bottom. A logo that overlaps the picture itself (not only the bar) is not removed by this crop; note it.
+
 **Horizontal source -> vertical (9:16) output: use `shorts_layout`** (one ffmpeg pass, finished 1080x1920 Shorts frame: big title on top, content box in the middle, burned captions below).
 
 - Give every clip a hook `title` in the brief's language: 3-10 words, no clickbait filler, plus `accent_words` (the 1-2 phrases that carry the hook; multi-word phrases stay on one line).
@@ -69,6 +76,7 @@ Recommended metadata keys:
 - `clip_layouts`
 - `safe_zones`
 - `crop_variants`
+- `letterbox` (per clip: the `data.letterbox` report; the same region goes to `edit_decisions.metadata.source_crop`)
 - `speaker_positions`
 - `platform_variants`
 
@@ -86,6 +94,7 @@ Each scene should map to one clip variant or one clip family deliverable. Keep `
 ## Common Pitfalls
 
 - Center-cropping a wide shot and calling it vertical optimization.
+- Reframing a letterboxed source with `letterbox: "off"` (or pre-cutting nothing before `shorts_layout`): black bands and the source channel's logo end up in the Short.
 - Ignoring slide or screen-share content while focusing only on faces.
 - Letting each clip invent its own layout.
 - Forgetting that the first frame determines whether a viewer keeps watching.

@@ -13,6 +13,13 @@ Strategies (input ``strategy``): ``face`` (talking heads), ``center``,
 slides, screen content). ``auto`` = face if faces found, else content_aware.
 See tools/video/_content_reframe.py.
 
+Letterbox (input ``letterbox``, default ``auto``): before any strategy, black
+bars are measured with ``ffmpeg cropdetect`` on several short segments (median
+per side, floored to even px). Sides whose bar is >= ``letterbox_min_fraction``
+(4 %) of the frame are cut first, so bars - and a channel logo sitting inside
+them - never reach the 9:16 output. The crop is reported as ``data.letterbox``
+(``crop_px``, ``crop_rel``) for reuse, e.g. as ``thumbnail_compose.background_crop``.
+
 Face approach: MediaPipe/OpenCV face detection → smoothed bounding box trajectory
 → FFmpeg crop filter. No GPU required.
 """
@@ -144,6 +151,15 @@ class AutoReframe(BaseTool):
             "content_margin": {"type": "number", "default": 0.02, "description": "content_aware: margin each side of the bbox, fraction of source width"},
             "max_zoom": {"type": "number", "default": 1.6, "minimum": 1.0,
                          "description": "content_aware: max zoom of fit_blur shots onto the content bbox (zoom = 1/(bbox_w+2*margin), clamped 1..max_zoom); content never cut"},
+            "letterbox": {
+                "type": "string", "enum": ["auto", "off"], "default": "auto",
+                "description": "auto: detect letterbox/pillarbox bars (ffmpeg cropdetect, median over several "
+                               "segments) and crop them before reframing. off: use the full frame.",
+            },
+            "letterbox_min_fraction": {
+                "type": "number", "default": 0.04, "minimum": 0.0, "maximum": 0.4,
+                "description": "A bar is cut only if it covers at least this fraction of the frame on that side.",
+            },
             "codec": {"type": "string", "default": "libx264"},
             "crf": {"type": "integer", "default": 18},
         },
@@ -158,12 +174,14 @@ class AutoReframe(BaseTool):
         "input_path", "target_aspect", "target_width", "target_height",
         "smoothing_window", "face_padding", "face_tracking_json", "sample_fps",
         "codec", "crf", "strategy", "fit_scale", "fit_y", "scene_threshold", "content_margin", "max_zoom",
+        "letterbox", "letterbox_min_fraction",
     ]
     side_effects = ["writes reframed video to output_path"]
     user_visible_verification = [
         "Play reframed output — verify face stays centered and framing is smooth",
         "Check that no important content is cropped out",
         "content_aware/fit_blur: make a contact sheet; no text/numbers cut, no empty frames; read <output>.reframe.json",
+        "Letterboxed source: no black bars top/bottom in the output; data.letterbox.crop_px is the kept region",
     ]
 
     def execute(self, inputs: dict[str, Any]) -> ToolResult:
@@ -178,6 +196,14 @@ class AutoReframe(BaseTool):
         if src_w == 0 or src_h == 0:
             return ToolResult(success=False, error="Could not read video dimensions")
 
+        # Letterbox: crop black bars first; everything below works in the kept region.
+        letterbox = self._detect_letterbox(inputs, input_path, src_w, src_h)
+        box = letterbox.get("crop_px") if letterbox.get("applied") else None
+        full_w, full_h = src_w, src_h
+        off_x, off_y = 0, 0
+        if box:
+            src_w, src_h, off_x, off_y = box["w"], box["h"], box["x"], box["y"]
+
         # Determine target crop dimensions (in source pixel space)
         target_w, target_h = self._compute_crop_size(inputs, src_w, src_h, src_sar)
 
@@ -187,6 +213,7 @@ class AutoReframe(BaseTool):
         explicit_size = "target_width" in inputs and "target_height" in inputs
         if (
             not needs_crop
+            and box is None
             and src_sar == 1.0
             and (not explicit_size or (out_w, out_h) == (src_w, src_h))
         ):
@@ -206,12 +233,14 @@ class AutoReframe(BaseTool):
         face_data = []
         if strategy in ("auto", "face") and needs_crop:
             face_data = self._get_face_data(inputs, input_path, src_fps)
+            if box:
+                face_data = self._faces_in_box(face_data, full_w, full_h, box)
         if strategy == "auto":
             strategy = "face" if face_data else ("content_aware" if width_crop else "center")
 
         if strategy in ("fit_blur", "content_aware"):
             return self._execute_content(inputs, input_path, strategy, src_w, src_h, target_w, target_h,
-                                         out_w, out_h, start)
+                                         out_w, out_h, start, letterbox)
 
         # Compute per-frame crop positions
         if face_data and len(face_data) > 0:
@@ -227,6 +256,14 @@ class AutoReframe(BaseTool):
             crop_x = (src_w - target_w) // 2
             crop_y = (src_h - target_h) // 2
             method = "center_crop"
+
+        # Crop positions above are in the kept (letterbox-cropped) region; shift to source pixels.
+        if box:
+            if isinstance(crop_x, list):
+                crop_x = [x + off_x for x in crop_x]
+                crop_y = [y + off_y for y in crop_y]
+            else:
+                crop_x, crop_y = crop_x + off_x, crop_y + off_y
 
         # Build output path
         aspect_name = inputs.get("target_aspect", "portrait")
@@ -265,11 +302,12 @@ class AutoReframe(BaseTool):
                 "strategy": "face" if method == "face_tracked" else "center",
                 "input": str(input_path),
                 "output": str(output_path),
-                "source_resolution": f"{src_w}x{src_h}",
+                "source_resolution": f"{full_w}x{full_h}",
                 "crop_resolution": f"{target_w}x{target_h}",
                 "output_resolution": f"{out_w}x{out_h}",
                 "method": method,
                 "target_aspect": inputs.get("target_aspect", "portrait"),
+                "letterbox": letterbox,
             },
             artifacts=[str(output_path)],
             duration_seconds=round(elapsed, 2),
@@ -278,9 +316,13 @@ class AutoReframe(BaseTool):
     def _execute_content(
         self, inputs: dict[str, Any], input_path: Path, strategy: str,
         src_w: int, src_h: int, crop_w: int, crop_h: int, out_w: int, out_h: int, start: float,
+        letterbox: dict[str, Any] | None = None,
     ) -> ToolResult:
         from tools.video import _content_reframe as cr
 
+        letterbox = letterbox or {"applied": False}
+        box = letterbox.get("crop_px") if letterbox.get("applied") else None
+        source_res = letterbox.get("source") or f"{src_w}x{src_h}"
         aspect_name = inputs.get("target_aspect", "portrait")
         output_path = Path(inputs.get("output_path", str(input_path.with_stem(f"{input_path.stem}_{aspect_name}"))))
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -290,7 +332,7 @@ class AutoReframe(BaseTool):
 
         if strategy == "content_aware":
             shots = cr.detect_shots(str(input_path), duration, inputs.get("scene_threshold", cr.SCENE_THRESHOLD))
-            frames, fps = cr.sample_gray_frames(str(input_path), duration)
+            frames, fps = cr.sample_gray_frames(str(input_path), duration, pre_crop=box)
             if len(frames) == 0:
                 return ToolResult(success=False, error="Could not decode frames for content analysis")
             decisions = cr.analyse_shots(frames, fps, shots, duration, src_w, crop_w,
@@ -301,7 +343,7 @@ class AutoReframe(BaseTool):
 
         fit_scale = float(inputs.get("fit_scale", 1.0))
         fit_y = float(inputs.get("fit_y", 0.5))
-        graph = cr.build_filter_graph(decisions, crop_w, crop_h, out_w, out_h, fit_scale, fit_y, src_w)
+        graph = cr.build_filter_graph(decisions, crop_w, crop_h, out_w, out_h, fit_scale, fit_y, src_w, pre_crop=box)
         cmd = [
             "ffmpeg", "-y", "-nostdin", "-i", str(input_path),
             "-filter_complex", graph,
@@ -315,7 +357,7 @@ class AutoReframe(BaseTool):
             return ToolResult(success=False, error=f"FFmpeg render failed: {e}")
 
         report = {
-            "strategy": strategy, "source": f"{src_w}x{src_h}", "output": f"{out_w}x{out_h}",
+            "strategy": strategy, "source": source_res, "output": f"{out_w}x{out_h}", "letterbox": letterbox,
             "window_px": crop_w, "fit_scale": fit_scale, "fit_y": fit_y, "max_zoom": inputs.get("max_zoom", cr.MAX_ZOOM), "shots": decisions,
         }
         report_path = output_path.with_suffix(".reframe.json")
@@ -324,13 +366,49 @@ class AutoReframe(BaseTool):
             success=True,
             data={
                 "input": str(input_path), "output": str(output_path),
-                "source_resolution": f"{src_w}x{src_h}", "crop_resolution": f"{crop_w}x{crop_h}",
+                "source_resolution": source_res, "crop_resolution": f"{crop_w}x{crop_h}",
                 "output_resolution": f"{out_w}x{out_h}", "method": strategy, "strategy": strategy,
                 "target_aspect": aspect_name, "report": str(report_path), "shots": decisions,
+                "letterbox": letterbox,
             },
             artifacts=[str(output_path), str(report_path)],
             duration_seconds=round(time.time() - start, 2),
         )
+
+    def _detect_letterbox(self, inputs: dict[str, Any], input_path: Path, src_w: int, src_h: int) -> dict[str, Any]:
+        """Letterbox report (see ``_content_reframe.detect_letterbox``); ``applied`` False when off/none."""
+        if (inputs.get("letterbox") or "auto") == "off":
+            return {"applied": False, "mode": "off", "source": f"{src_w}x{src_h}"}
+        from tools.video import _content_reframe as cr
+
+        try:
+            report = cr.detect_letterbox(
+                str(input_path), self._probe_duration(input_path), src_w, src_h,
+                float(inputs.get("letterbox_min_fraction", cr.LETTERBOX_MIN_FRACTION)),
+            )
+        except Exception as e:  # detection must never break a reframe
+            return {"applied": False, "mode": "auto", "source": f"{src_w}x{src_h}", "error": str(e)}
+        report["mode"] = "auto"
+        return report
+
+    @staticmethod
+    def _faces_in_box(faces: list[dict], full_w: int, full_h: int, box: dict[str, int]) -> list[dict]:
+        """Re-express relative face bboxes (full frame) relative to the letterbox-cropped region."""
+        out = []
+        for f in faces:
+            b = f.get("bbox") or {}
+            try:
+                nb = {
+                    **b,
+                    "x": (b["x"] * full_w - box["x"]) / box["w"],
+                    "y": (b["y"] * full_h - box["y"]) / box["h"],
+                    "width": b["width"] * full_w / box["w"],
+                    "height": b["height"] * full_h / box["h"],
+                }
+            except (KeyError, TypeError):
+                continue
+            out.append({**f, "bbox": nb})
+        return out
 
     def _probe_duration(self, path: Path) -> float:
         try:

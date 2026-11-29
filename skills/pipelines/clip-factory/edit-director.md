@@ -50,6 +50,7 @@ Recommended metadata keys:
 - `clip_variants`
 - `hook_windows`
 - `cta_windows`
+- `source_crop` (per clip letterbox crop from the scene stage: `crop_px`, `crop_rel`, `source`; reused by compose and by the thumbnail as `background_crop`)
 
 ### 5. Quality Gate
 
