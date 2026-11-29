@@ -21,11 +21,9 @@ Create platform-specific metadata:
 - **Tags**: Derived from brief's key_points
 - **Chapters**: From script section timestamps
 
-### Step 2: Thumbnail Concept
+### Step 2: Thumbnail
 
-Describe or generate a thumbnail:
-- Extract a compelling frame from the footage (if frame_sampler available)
-- Add text overlay concept (title or key stat)
+Make a real thumbnail image as described in "Thumbnail And YouTube Export" below.
 
 ### Step 3: Package Export
 
@@ -34,7 +32,7 @@ Create the export directory:
 - Metadata JSON
 - Description text file
 - Chapter markers
-- Thumbnail concept
+- Thumbnail image (`thumbnails/thumbnail.png`) and `concept.json`
 
 ### Step 4: Build Publish Log
 
@@ -55,7 +53,9 @@ Validate the publish_log against the schema and persist via checkpoint.
 
 ## Thumbnail And YouTube Export
 
-Before packaging, make one thumbnail for the delivered video. Background: prefer a strong, well-lit frame from the source or the final render (extract with ffmpeg; face or key action clear, not mid-blink or mid-transition). AI image generation (`image_selector`) is optional. `upscale` if narrower than 1280 px. Compose with `thumbnail_compose` (3-6 word headline in the brief's language, `accent_words`, playbook `palette`, `layout` opposite the subject), check it at about 320 px wide, then pass `thumbnail_path`, `category_id` (default `"27"`) and `default_language` to `export_bundle` so `metadata/youtube.json` is written. Text is always drawn by code, never by the image model. Follow Step 3 of `skills/pipelines/explainer/publish-director.md` for the details.
+Before packaging, make one **real thumbnail image** (required; a concept alone is not enough). Read and follow `skills/creative/thumbnail-design.md`: background choice, the `thumbnail_compose` call, the `Brand:` block of the run prompt (logo position, `cover_ai_watermark`) and the small-size self-check. Aspect follows the delivered video: 9:16 (1080x1920) when the render is vertical, 16:9 (1280x720) otherwise. Pass the image as `thumbnail_path` and the concept (`background_source`, `prompt`, `headline`, `warnings`) as `thumbnail_concept` to `export_bundle`, with `category_id` (default `"27"`) and `default_language`, so `metadata/youtube.json` points at the image.
+
+For this pipeline: real frame of the speaker from the footage before captions (face large, eyes open, clear expression); face/emotion layout with the headline on the other side.
 
 ## Gate Reminder (Binding)
 

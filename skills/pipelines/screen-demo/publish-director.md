@@ -42,13 +42,13 @@ Use script sections as the basis for chapter markers and packaging bullets. A go
 
 ### 3. Thumbnail Strategy
 
-If a thumbnail concept is needed, it should show:
+Always make a real thumbnail image (see "Thumbnail And YouTube Export" below). It should show:
 
 - the result state, not a generic setup screen,
 - the recognizable tool surface,
 - 2-4 words of value text.
 
-Store the concept in `publish_log.metadata.thumbnail_concepts`.
+Pass the concept to `export_bundle` as `thumbnail_concept` (written to `thumbnails/concept.json`).
 
 ### 4. Package By Platform
 
@@ -75,7 +75,9 @@ For developer or product-demo content, also package:
 
 ## Thumbnail And YouTube Export
 
-Before packaging, make one thumbnail for the delivered video. Background: prefer a strong, well-lit frame from the source or the final render (extract with ffmpeg; face or key action clear, not mid-blink or mid-transition). AI image generation (`image_selector`) is optional. `upscale` if narrower than 1280 px. Compose with `thumbnail_compose` (3-6 word headline in the brief's language, `accent_words`, playbook `palette`, `layout` opposite the subject), check it at about 320 px wide, then pass `thumbnail_path`, `category_id` (default `"27"`) and `default_language` to `export_bundle` so `metadata/youtube.json` is written. Text is always drawn by code, never by the image model. Follow Step 3 of `skills/pipelines/explainer/publish-director.md` for the details.
+Before packaging, make one **real thumbnail image** (required; a concept alone is not enough). Read and follow `skills/creative/thumbnail-design.md`: background choice, the `thumbnail_compose` call, the `Brand:` block of the run prompt (logo position, `cover_ai_watermark`) and the small-size self-check. Aspect follows the delivered video: 9:16 (1080x1920) when the render is vertical, 16:9 (1280x720) otherwise. Pass the image as `thumbnail_path` and the concept (`background_source`, `prompt`, `headline`, `warnings`) as `thumbnail_concept` to `export_bundle`, with `category_id` (default `"27"`) and `default_language`, so `metadata/youtube.json` points at the image.
+
+For this pipeline: a frame showing the **result state** of the tool surface (not a setup screen); 2-4 words of value text; `layout` on the side without UI detail.
 
 ## Common Pitfalls
 

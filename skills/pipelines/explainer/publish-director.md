@@ -47,16 +47,14 @@ Collect everything needed for metadata:
 - 3-5 relevant hashtags
 - Mix trending and niche
 
-### Step 3: Generate the thumbnail
+### Step 3: Make the thumbnail (required)
 
-The text is always drawn by code (`thumbnail_compose`). Never ask the image model to render text.
+Always deliver a **real image**, not only `concept.json`. Follow `skills/creative/thumbnail-design.md` (design rules, background choice, `Brand:` block, self-check). For explainers:
 
-1. **Concept**: one strong subject, high contrast, negative space on the headline side, playbook palette. No text, no logos, no real brand or channel names. Keep it as `thumbnail_concept` (`concept`, `text_overlay`, `style_notes`).
-2. **Background**: generate a 16:9 image with the project's image provider (`gateway_muse_image` by default; `image_selector` if the project routes through it). The prompt must say "no text, no letters, no logos" and describe the empty headline side.
-3. **Upscale** with `upscale` if the image is narrower than 1280 px.
-4. **Compose** with `thumbnail_compose`: `background_path`, a 3-6 word `headline` in the brief's language (e.g. Vietnamese), `accent_words`, `palette` `{text, accent, scrim}` from the playbook, `layout` (`left`/`right`/`bottom`/`center`, matching the empty side), `output_path`.
-5. **Look** at the result, also at small size (about 320 px wide). Check the headline is legible and not covering the subject. Regenerate at most once.
-6. **Fallback** if no image provider works: extract a strong frame from the final render with ffmpeg and use it as the background. Record this in the decision log.
+1. **Background**: AI image from `gateway_muse_image` with 1-2 frames of the final render as `image_paths` (style match), `aspect_ratio` matching the thumbnail. The prompt forbids text, letters, numbers, logos and watermarks, and describes the empty headline side. Use `gateway_geminiweb_image` only when Muse is unavailable, and only under the ✦ rule of the skill (cover with the brand logo when `cover_ai_watermark: true`, otherwise do not use the image). No provider → a strong frame of the final render without captions. `upscale` if the image is much smaller than the output.
+2. **Compose** with `thumbnail_compose`: `background`, `aspect` (16:9 for landscape explainers, 9:16 for vertical ones), `headline` lines (2-5 words that the video actually states, in the brief's language; `accent` on the key line; a number line with `scale` for the number layout), `palette` from the playbook, `layout` on the empty side, brand `logo` from the `Brand:` block, `output_path` = `<project>/assets/thumbnails/thumbnail.png`.
+3. **Check** `<out>_small.png` and the tool's `warnings`; fix and re-run at most twice.
+4. Keep the concept for `export_bundle` as `thumbnail_concept`: `background_source` (`muse` / `gemini` / `frame`), `prompt`, `headline`, `warnings`.
 
 ### Step 4: Create Chapter Markers
 
@@ -78,7 +76,7 @@ Each chapter maps to a script section's `start_seconds`.
 Use the `export_bundle` tool (capability `publish`) to do the packaging
 deterministically — pass it the final `video_path` (from `render_report`), the
 `title`, and the metadata you prepared (`description`, `tags`, `hashtags`,
-`chapters`, optional `subtitles_path`, `thumbnail_path` from Step 3, `thumbnail_concept`, `category_id` (default `"27"`), `default_language` (e.g. `"vi"`)). Visibility defaults to `private`.
+`chapters`, optional `subtitles_path`, `thumbnail_path` (required, from Step 3), `thumbnail_concept`, `category_id` (default `"27"`), `default_language` (e.g. `"vi"`)). Visibility defaults to `private`.
 It lays out the export directory, writes the metadata files, and returns a
 schema-valid `publish_log` (`status: "exported"`) in `data["publish_log"]` that
 you persist as the stage artifact.
@@ -98,7 +96,7 @@ exports/
       tags.txt              # One tag per line
     thumbnails/
       thumbnail.png         # Composed thumbnail (YouTube limit 2 MB)
-      concept.json          # Thumbnail concept
+      concept.json          # background_source, prompt, headline, warnings
 ```
 
 Before the gate, `data["warnings"]` must be empty or each code explained in the summary (`title_long`, `title_too_long`, `description_too_long`, `tags_too_long`, `angle_brackets`, `chapters_invalid`, `thumbnail_missing`, `thumbnail_too_large`). Fix the cause and re-run where you can.
@@ -139,7 +137,7 @@ Score (1-5):
 |-----------|----------|
 | **SEO quality** | Would this title and description rank well for the topic? |
 | **Description completeness** | Does the description include chapters, CTA, and keywords? |
-| **Thumbnail concept** | Would this thumbnail stand out in a feed? |
+| **Thumbnail** | Is there a real image, readable at 168x94, true to the video, and would it stand out in a feed? |
 | **Export package** | Is everything a creator needs in the export directory? |
 | **Platform fit** | Is metadata tailored to the target platform? |
 

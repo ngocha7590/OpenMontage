@@ -266,4 +266,4 @@ stages:
       - Export package structured correctly
     success_criteria:
       - Schema-valid publish_log
-      - Export directory contains video, metadata, and thumbnail concept
+      - Export directory contains video, metadata, thumbnails/thumbnail.png and concept.json

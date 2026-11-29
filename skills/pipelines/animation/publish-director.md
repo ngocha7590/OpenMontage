@@ -40,7 +40,9 @@ Store in `publish_log.metadata`:
 
 ## Thumbnail And YouTube Export
 
-Before packaging, make one thumbnail for the delivered video. Background: a 16:9 image from the project's image provider (`gateway_muse_image` or `image_selector`; prompt says "no text, no letters, no logos", leaves the headline side empty), or a key frame from the final render. `upscale` if narrower than 1280 px. Compose with `thumbnail_compose` (3-6 word headline in the brief's language, `accent_words`, playbook `palette`, `layout` opposite the subject), check it at about 320 px wide, then pass `thumbnail_path`, `category_id` (default `"27"`) and `default_language` to `export_bundle` so `metadata/youtube.json` is written. Text is always drawn by code, never by the image model. Follow Step 3 of `skills/pipelines/explainer/publish-director.md` for the details.
+Before packaging, make one **real thumbnail image** (required; a concept alone is not enough). Read and follow `skills/creative/thumbnail-design.md`: background choice, the `thumbnail_compose` call, the `Brand:` block of the run prompt (logo position, `cover_ai_watermark`) and the small-size self-check. Aspect follows the delivered video: 9:16 (1080x1920) when the render is vertical, 16:9 (1280x720) otherwise. Pass the image as `thumbnail_path` and the concept (`background_source`, `prompt`, `headline`, `warnings`) as `thumbnail_concept` to `export_bundle`, with `category_id` (default `"27"`) and `default_language`, so `metadata/youtube.json` points at the image.
+
+For this pipeline: AI background from `gateway_muse_image` with 1-2 frames of the render as `image_paths`, matching the project's visual system; a key frame of the final render (no captions) is the fallback. Usually 16:9.
 
 ## Common Pitfalls
 
