@@ -42,8 +42,31 @@ NEEDS_EYES = [
 
 
 # ------------------------------------------------------------------ words
+_DIGITS = "khong mot hai ba bon nam sau bay tam chin".split()
+
+
+def _read_number(n: int) -> str:
+    """0-999,999,999 the way Vietnamese narration says it, close enough to count words."""
+    if n >= 1000:
+        for size, name in ((10**6, "trieu"), (10**3, "nghin")):
+            if n >= size:
+                rest = n % size
+                return f"{_read_number(n // size)} {name}" + (f" {_read_number(rest)}" if rest else "")
+    if n >= 100:
+        rest = n % 100
+        return f"{_DIGITS[n // 100]} tram" + (f" {'le ' if rest < 10 else ''}{_read_number(rest)}" if rest else "")
+    if n >= 20:
+        return f"{_DIGITS[n // 10]} muoi" + (f" {_DIGITS[n % 10]}" if n % 10 else "")
+    return _DIGITS[n] if n < 10 else "muoi" + (f" {_DIGITS[n - 10]}" if n > 10 else "")
+
+
 def tokens(text: str) -> list[str]:
-    """Lower-case words without diacritics (speech-to-text often gets a tone wrong; that is not a misread)."""
+    """Lower-case words without diacritics (speech-to-text often gets a tone wrong; that is not a misread).
+
+    Speech-to-text writes "999" where the script spells the number out, so digits are read back into words.
+    """
+    text = re.sub(r"(?<=\d)[.,](?=\d{3}(?!\d))", "", text)
+    text = re.sub(r"\d{1,9}", lambda m: f" {_read_number(int(m.group()))} ", text)
     t = "".join(c for c in unicodedata.normalize("NFD", text.lower()) if not unicodedata.combining(c))
     return re.findall(r"\w+", t.replace("đ", "d"))
 
@@ -65,7 +88,11 @@ def adjacent_repeats(words: list[str], max_n: int = 6) -> list[str]:
 def compare_words(script: str, heard: str) -> dict[str, Any]:
     s, h = tokens(script), tokens(heard)
     rs, rh = adjacent_repeats(s), adjacent_repeats(h)
-    return {"script_words": len(s), "heard_words": len(h), "repeats": rh if len(rh) > len(rs) else [],
+    # A phrase that was really said twice makes the recording longer than the script. Without extra words it is
+    # two similar phrases that only sound alike ("nữ sinh hỏi: Xin hỏi anh").
+    extra = len(h) - len(s)
+    said_twice = [p for p in rh if extra >= len(p.split()) - 1] if len(rh) > len(rs) else []
+    return {"script_words": len(s), "heard_words": len(h), "repeats": said_twice,
             "count_off": abs(len(s) - len(h)) > max(2, round(0.10 * len(s)))}
 
 

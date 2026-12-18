@@ -23,6 +23,18 @@ def test_repeat_written_in_the_script_is_fine():
     assert c["repeats"] == [] and not c["count_off"]
 
 
+def test_phrases_that_only_sound_alike_are_not_a_repeat():
+    c = au.compare_words("Một nữ sinh hỏi: “Xin hỏi anh đã kết hôn chưa?”", "Một nữ xin hỏi, xin hỏi anh đã kết hôn chưa?")
+    assert c["repeats"] == [] and not c["count_off"]
+
+
+def test_digits_count_as_the_words_that_were_read():
+    assert au.tokens("999") == au.tokens("chín trăm chín mươi chín")
+    assert au.tokens("1.000 và 19") == au.tokens("một nghìn và mười chín")
+    c = au.compare_words("đếm đến chín trăm chín mươi chín rồi! Lần sau đếm đến một nghìn", "đếm đến 999 rồi, lần sau đếm đến 1.000")
+    assert c["script_words"] == c["heard_words"]
+
+
 def test_dropped_sentence_is_caught_but_one_lost_word_is_not():
     s = "Cô lắc đầu. Anh ta bảo cô mở ra xem. Bên trong có một bức ảnh của cô."
     assert au.compare_words(s, "Cô lắc đầu. Anh ta bảo cô mở ra xem.")["count_off"]
