@@ -216,6 +216,7 @@ stages:
 |----------|----------|-------------|
 | `animated-explainer` | generated | AI-produced explainer with research, narration, visuals, music |
 | `animation` | animation | Motion graphics, kinetic typography |
+| `audio-story` | custom | Narrated fiction over calm unrelated footage, cut to the voice (beta) |
 | `avatar-spokesperson` | talking_head | Avatar-driven presenter videos |
 | `character-animation` | animation | Local rigged cartoon characters with SVG rigs, pose libraries, GSAP timelines, and HyperFrames rendering |
 | `cinematic` | cinematic | Trailer, teaser, mood-driven edits |

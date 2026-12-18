@@ -1,0 +1,177 @@
+name: audio-story
+version: "0.1"
+description: >
+  Narrated fiction for TikTok and Reels: one voice tells a story (a chapter, an
+  adapted novel episode, an original idea) over calm footage that has nothing to
+  do with the plot, such as baking, cleaning or ASMR. The narration is the clock;
+  footage is cut to its length. A one-minute sample is approved before the full
+  episode is voiced.
+category: custom
+stability: beta
+default_checkpoint_policy: guided
+
+extensions:
+  custom_scripts: true
+  custom_playbooks: true
+  custom_skills: true
+  custom_tools: false
+
+required_skills:
+  - pipelines/audio-story/executive-producer
+  - pipelines/audio-story/idea-director
+  - pipelines/audio-story/script-director
+  - pipelines/audio-story/asset-director
+  - pipelines/audio-story/edit-director
+  - pipelines/audio-story/compose-director
+  - pipelines/audio-story/publish-director
+  - meta/reviewer
+  - meta/checkpoint-protocol
+
+orchestration:
+  mode: executive-producer
+  skill: pipelines/audio-story/executive-producer
+  budget_default_usd: 0.50
+  max_revisions_per_stage: 3
+  max_send_backs: 3
+  max_wall_time_minutes: 45
+
+compatible_playbooks:
+  recommended:
+    - clean-professional
+  also_works: []
+  custom_allowed: true
+
+stages:
+  - name: idea
+    skill: pipelines/audio-story/idea-director
+    required_artifacts_in: []
+    optional_artifacts_in:
+      - source_media_review
+    produces:
+      - brief
+      - decision_log
+    tools_available:
+      - tts_selector
+      - direct_clip_search
+      - audio_story_compose
+    checkpoint_required: true
+    human_approval_default: true
+    review_focus:
+      - Story source and the right to use it are stated
+      - Voice, footage theme, music choice and on-screen line are each named
+      - Footage has a licence that allows reposting; no clips lifted from other channels
+      - The one-minute sample uses the real voice and real footage, not placeholders
+    success_criteria:
+      - Schema-valid brief artifact
+      - Sample video exists and its path is in brief.metadata.sample_path
+    sub_stages:
+      - name: sample
+        description: "About one minute of the real episode opening: voice, footage, on-screen line"
+        human_approval_default: true
+        tools_available: [tts_selector, direct_clip_search, audio_story_compose]
+        review_focus:
+          - "Voice fits the story and reads names correctly"
+          - "Footage theme is calm, close-up and free of burned-in text"
+
+  - name: script
+    skill: pipelines/audio-story/script-director
+    required_artifacts_in:
+      - brief
+    produces:
+      - script
+    tools_available: []
+    checkpoint_required: true
+    human_approval_default: true
+    review_focus:
+      - The first sentence hooks without context; the episode ends on an open question
+      - A listener who never looks at the screen can follow who speaks and when scenes change
+      - Text is speakable (numbers in words, no symbols, no headings)
+      - Plot, names and ending match the source
+    success_criteria:
+      - Schema-valid script artifact
+      - One section per paragraph, in reading order
+
+  - name: assets
+    skill: pipelines/audio-story/asset-director
+    required_artifacts_in:
+      - script
+      - brief
+    produces:
+      - asset_manifest
+    required_tools:
+      - tts_selector
+    tools_available:
+      - tts_selector
+      - direct_clip_search
+      - music_gen
+      - pixabay_music
+      - freesound_music
+      - audio_enhance
+    checkpoint_required: true
+    human_approval_default: true
+    review_focus:
+      - Every section has one narration file in the approved voice
+      - Enough distinct footage for the length; landscape clips survive a 9:16 crop
+      - Licence and source URL recorded for every clip and track
+    success_criteria:
+      - Schema-valid asset_manifest artifact
+      - All referenced asset files exist on disk
+
+  - name: edit
+    skill: pipelines/audio-story/edit-director
+    required_artifacts_in:
+      - script
+      - asset_manifest
+    produces:
+      - edit_decisions
+    required_tools:
+      - audio_story_compose
+    tools_available:
+      - audio_story_compose
+    checkpoint_required: true
+    human_approval_default: false
+    review_focus:
+      - Cut list covers the full narration and no two neighbouring cuts share a clip
+      - Strongest footage opens the episode
+    success_criteria:
+      - Schema-valid edit_decisions artifact with render_runtime ffmpeg
+
+  - name: compose
+    skill: pipelines/audio-story/compose-director
+    required_artifacts_in:
+      - edit_decisions
+      - asset_manifest
+    produces:
+      - render_report
+      - final_review
+    required_tools:
+      - audio_story_compose
+    tools_available:
+      - audio_story_compose
+    checkpoint_required: true
+    human_approval_default: false
+    review_focus:
+      - Voice is clear over any music; loudness near -14 LUFS
+      - On-screen line is readable on every shot and clear of the platform UI
+    success_criteria:
+      - Schema-valid render_report artifact
+      - Output file exists, is 1080x1920 and matches the narration length
+
+  - name: publish
+    skill: pipelines/audio-story/publish-director
+    required_artifacts_in:
+      - render_report
+      - final_review
+    optional_artifacts_in:
+      - brief
+      - script
+    produces:
+      - publish_log
+    tools_available: [export_bundle, thumbnail_compose, image_selector]
+    checkpoint_required: true
+    human_approval_default: true
+    review_focus:
+      - Caption carries title, part number and hashtags
+      - Story rights and footage licences are listed for the owner
+    success_criteria:
+      - Schema-valid publish_log artifact

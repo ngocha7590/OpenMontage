@@ -255,6 +255,7 @@ If the folder has tracks, the proposal and asset stages should present them as o
 | `animation` | Motion-graphics and animation-first videos | production |
 | `character-animation` | Local rigged cartoon characters and reusable character acting | beta |
 | `product-ad` | Commercial for one physical product from supplied photos: approved storyboard keyframes → image-to-video | beta |
+| `audio-story` | Narrated fiction over calm, unrelated footage (baking, cleaning, ASMR) for TikTok/Reels; one-minute sample approved first | beta |
 | `hybrid` | Source footage plus support visuals | production |
 | `avatar-spokesperson` | Presenter-led avatar or lip-sync videos | production |
 | `localization-dub` | Subtitle, dub, and translated variants | beta |
