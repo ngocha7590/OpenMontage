@@ -14,7 +14,7 @@ Use another pipeline when the pictures must illustrate the words (`animated-expl
 
 ## Stages
 
-`idea (with sample) → script → assets → edit → compose → publish`
+`idea (with sample) → script → assets → edit → compose → audit → publish`
 
 | Stage | Gate (guided) | Director |
 |---|---|---|
@@ -23,6 +23,7 @@ Use another pipeline when the pictures must illustrate the words (`animated-expl
 | assets | yes | `asset-director` |
 | edit | no | `edit-director` |
 | compose | no | `compose-director` |
+| audit | no | `audit-director` |
 | publish | yes | `publish-director` |
 
 There is no `scene_plan`: the footage carries no meaning, so `audio_story_compose` plans the cuts from an ordered clip list.
@@ -38,7 +39,8 @@ One project per episode, kebab-case with the part number (`<story>-tap-01`). Pas
 - **After idea:** the user has heard the voice. The story's rights are stated, even if the statement is "unknown".
 - **After script:** names and plot match the source.
 - **After assets:** distinct footage ≥ narration length ÷ 4 (a 5-minute episode needs about 75 s of usable footage, at least 12 clips).
-- **After compose:** rendered length equals narration length within 0.2 s.
+- **After assets:** `audio_story_audit(mode="narration")` has no failed check. A wrong word costs seconds to fix here and a full render later.
+- **After audit:** status is `pass` or `warn` with each warning explained. `fail` goes back to the stage that caused it; `incomplete` is told to the user.
 
 ## Forbidden
 

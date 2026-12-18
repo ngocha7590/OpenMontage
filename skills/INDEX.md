@@ -141,7 +141,7 @@ Pipeline type skills provide production guidance for specific video formats, ind
 | Animation Pipeline | `creative/animation-pipeline.md` | Motion graphics, easing, transitions, composition |
 | 3D World Generation | `creative/3d-world-generation.md` | Continuous Three.js terrain worlds with semantic regions, explicit blockout/production tiers, licensed GLTF/PBR assets, diagnostics, and deterministic camera paths |
 | Character Animation Pipeline | `pipelines/character-animation/` | Rigged local cartoon characters, pose libraries, action timelines, SVG/Canvas/Remotion/HyperFrames rendering |
-| Audio Story Pipeline | `pipelines/audio-story/` | Narrated fiction over calm unrelated footage: one-minute sample gate, narration-timed cuts and fixed on-screen line (`audio_story_compose`) |
+| Audio Story Pipeline | `pipelines/audio-story/` | Narrated fiction over calm unrelated footage: one-minute sample gate, narration-timed cuts and fixed on-screen line (`audio_story_compose`), measured audit of words, sound, picture and licences (`audio_story_audit`) |
 | Product Ad Pipeline | `pipelines/product-ad/` | Product commercial from supplied photos: storyboard keyframes (`storyboard_frames`) → approval gate → image-to-video (`storyboard_animate`) |
 | Cinematic | `creative/cinematic.md` | Letterbox, film pacing, layered audio, color grading |
 

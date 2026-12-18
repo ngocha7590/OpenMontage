@@ -1,5 +1,5 @@
 name: audio-story
-version: "0.1"
+version: "0.2"
 description: >
   Narrated fiction for TikTok and Reels: one voice tells a story (a chapter, an
   adapted novel episode, an original idea) over calm footage that has nothing to
@@ -23,6 +23,7 @@ required_skills:
   - pipelines/audio-story/asset-director
   - pipelines/audio-story/edit-director
   - pipelines/audio-story/compose-director
+  - pipelines/audio-story/audit-director
   - pipelines/audio-story/publish-director
   - meta/reviewer
   - meta/checkpoint-protocol
@@ -100,8 +101,11 @@ stages:
       - asset_manifest
     required_tools:
       - tts_selector
+      - audio_story_audit
     tools_available:
       - tts_selector
+      - audio_story_audit
+      - transcriber
       - direct_clip_search
       - music_gen
       - pixabay_music
@@ -111,6 +115,7 @@ stages:
     human_approval_default: true
     review_focus:
       - Every section has one narration file in the approved voice
+      - Narration audit ran; no section is left with a failed word check
       - Enough distinct footage for the length; landscape clips survive a 9:16 crop
       - Licence and source URL recorded for every clip and track
     success_criteria:
@@ -143,7 +148,6 @@ stages:
       - asset_manifest
     produces:
       - render_report
-      - final_review
     required_tools:
       - audio_story_compose
     tools_available:
@@ -151,11 +155,35 @@ stages:
     checkpoint_required: true
     human_approval_default: false
     review_focus:
-      - Voice is clear over any music; loudness near -14 LUFS
-      - On-screen line is readable on every shot and clear of the platform UI
+      - The approved cut list was rendered unchanged
     success_criteria:
       - Schema-valid render_report artifact
       - Output file exists, is 1080x1920 and matches the narration length
+
+  - name: audit
+    skill: pipelines/audio-story/audit-director
+    required_artifacts_in:
+      - render_report
+      - script
+      - asset_manifest
+    optional_artifacts_in:
+      - brief
+    produces:
+      - final_review
+    required_tools:
+      - audio_story_audit
+    tools_available:
+      - audio_story_audit
+      - transcriber
+    checkpoint_required: true
+    human_approval_default: false
+    review_focus:
+      - Every failed check was fixed at its source and the audit was run again on the new render
+      - Skipped checks are reported as not checked, never as passed
+      - The contact sheet was looked at for foreign text, faces and bad crops
+    success_criteria:
+      - Schema-valid final_review artifact with status pass
+      - Audit report saved as artifacts/audit_final.json
 
   - name: publish
     skill: pipelines/audio-story/publish-director
