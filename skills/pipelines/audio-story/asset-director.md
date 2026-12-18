@@ -5,7 +5,8 @@
 - `tts_selector` with the approved provider and voice, one file per script section: `assets/audio/vo/<section_id>.wav`. Separate files let one bad line be redone alone.
 - A self-hosted voice server may accept one request at a time (HTTP 429 `OVERLOADED`). Voice sections one after another, then check that every section has a file.
 - Never switch voice or provider silently. If the approved one is down, stop and report.
-- Listen to, or transcribe, the first section, every section with a name or foreign word, and the last one. Check for swallowed final syllables, wrong names and reads that are far faster than the rest.
+- Transcribe every section when a transcriber is available and compare word counts and repeated phrases with the script. Otherwise listen to the first section, every section with a name or foreign word, and the last one. Known faults: swallowed final syllables, wrong names, and **a name read twice at the end of a list of very short sentences** ("Hà Dĩ Thâm. Hà Dĩ Văn."). Retakes do not cure that one; cut the repeat at the pause between the two reads.
+- A line of under about six words reads badly alone. Voice it together with the sentence before it.
 
 ## 2. Footage
 
