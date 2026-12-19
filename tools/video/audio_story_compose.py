@@ -1,10 +1,13 @@
-"""Vertical "audio story" renderer: narration carries the story, unrelated calm footage fills the screen.
+"""Audio story renderer, vertical or 16:9: narration carries the story, unrelated calm footage fills the screen.
 
 The narration length is the master clock.  Background clips are cut into short
 segments (default 3-5 s) that cycle through the supplied order until the voice
 ends; a fixed call-to-action block stays on screen the whole time.  Each segment
 is encoded once with the text already on it, then the segments are stream-copied
 together, so an hour-long episode costs a single encode.
+
+``cards`` put a still picture (a chapter cover) on screen where a chapter starts; it moves slowly so the
+picture never freezes, and the narration can wait a moment before it.
 
 Two steps share the same planner:
 
@@ -37,24 +40,28 @@ from tools.base_tool import (
     ToolTier,
 )
 
-OUT_W, OUT_H, FPS = 1080, 1920, 30
+SIZES = {"9:16": (1080, 1920), "16:9": (1920, 1080)}
+OUT_W, OUT_H = SIZES["9:16"]
+FPS = 30
 SR = 48000
 # Stock clips arrive with mixed colour tags. Segments are stream-copied together, so every one must carry
 # the same H.264 header; otherwise decoders re-initialise (or glitch) at the joins.
 COLOR = "format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
 EDGE = 0.3                       # s skipped at both ends of a source clip (fades, camera shake)
-TEXT_MAX_W = 950                 # px, keeps the text inside the 60 px side margins
+TEXT_MAX_W = 950                 # px, keeps the text inside the 60 px side margins (vertical)
+TEXT_MARGIN = 60
 FONT_PATH = Path(__file__).resolve().parents[1] / "publishers" / "fonts" / "BeVietnamPro-ExtraBold.ttf"
 
 
 # ------------------------------------------------------------------ planning
 def plan_cuts(clips: list[dict[str, Any]], total_s: float, seg_min: float = 3.0, seg_max: float = 5.0,
-              seed: int = 1) -> list[dict[str, Any]]:
+              seed: int = 1, cards: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Cover ``total_s`` with segments, cycling ``clips`` in order.
 
     ``clips``: [{path, duration, focus_x?}].  A reused clip continues from where
     its previous segment stopped and wraps when it runs out, so a repeat does not
     show the same frames until the whole clip has been used.
+    ``cards``: [{path, start, seconds}] still pictures that interrupt the footage.
     """
     if not clips:
         raise ValueError("no background clips")
@@ -66,51 +73,70 @@ def plan_cuts(clips: list[dict[str, Any]], total_s: float, seg_min: float = 3.0,
     cursor = [EDGE] * len(clips)
     cuts: list[dict[str, Any]] = []
     done, i = 0, 0
-    while done < total:
-        k = i % len(clips)
-        c = clips[k]
-        usable_end = max(c["duration"] - EDGE, 0.0)
-        room = max(usable_end - EDGE, 0.0)
-        if room * FPS < 15:
-            raise ValueError(f"clip too short: {c['path']} ({c['duration']:.2f}s)")
-        n = min(round(rnd.uniform(seg_min, seg_max) * FPS), int(room * FPS), total - done)
-        left = total - done - n
-        if 0 < left < fmin and n + left <= int(room * FPS):
-            n += left                                  # absorb a tail too short to be its own shot
-        if cursor[k] + n / FPS > usable_end + 1e-6:
-            cursor[k] = EDGE
-        t = cursor[k]
-        cuts.append({"id": f"bg_{i + 1:04d}", "source": str(c["path"]), "in_seconds": round(t, 3),
-                     "out_seconds": round(t + n / FPS, 3), "frames": n, "focus_x": c.get("focus_x", 0.5)})
-        cursor[k] = t + n / FPS
+
+    def fill(end: int) -> None:
+        nonlocal done, i
+        while done < end:
+            k = i % len(clips)
+            c = clips[k]
+            usable_end = max(c["duration"] - EDGE, 0.0)
+            room = max(usable_end - EDGE, 0.0)
+            if room * FPS < 15:
+                raise ValueError(f"clip too short: {c['path']} ({c['duration']:.2f}s)")
+            n = min(round(rnd.uniform(seg_min, seg_max) * FPS), int(room * FPS), end - done)
+            unseen = int((usable_end - cursor[k]) * FPS + 1e-6)
+            if fmin <= unseen < n:
+                n = unseen                             # show the unseen rest before repeating anything
+            left = end - done - n
+            if 0 < left < fmin and n + left <= int(room * FPS):
+                n += left                              # absorb a tail too short to be its own shot
+            if cursor[k] + n / FPS > usable_end + 1e-6:
+                cursor[k] = EDGE
+            t = cursor[k]
+            cuts.append({"id": f"bg_{i + 1:04d}", "source": str(c["path"]), "in_seconds": round(t, 3),
+                         "out_seconds": round(t + n / FPS, 3), "frames": n, "focus_x": c.get("focus_x", 0.5)})
+            cursor[k] = t + n / FPS
+            done += n
+            i += 1
+
+    for j, card in enumerate(sorted(cards or [], key=lambda c: c["start"]), 1):
+        at, n = round(card["start"] * FPS), round(card["seconds"] * FPS)
+        if at < done or at + n > total:
+            raise ValueError(f"card {card['path']} overlaps another card or runs past the end")
+        fill(at)
+        cuts.append({"id": f"card_{j:02d}", "source": str(card["path"]), "in_seconds": 0.0,
+                     "out_seconds": round(n / FPS, 3), "frames": n, "still": True})
         done += n
-        i += 1
+    fill(total)
     return cuts
 
 
 # ---------------------------------------------------------------------- text
 def render_text_png(lines: list[str], path: Path, size: int = 66, y_ratio: float = 0.2,
-                    color: str = "#FFE15A") -> dict[str, Any]:
+                    color: str = "#FFE15A", frame: tuple[int, int] = (OUT_W, OUT_H),
+                    align: str = "center") -> dict[str, Any]:
     """Full-frame transparent PNG with the fixed text block (outline + shadow, readable on any footage)."""
     from PIL import Image, ImageDraw, ImageFont
 
+    fw, fh = frame
+    max_w = TEXT_MAX_W if fw == OUT_W else fw - 2 * TEXT_MARGIN
     while True:
         font = ImageFont.truetype(str(FONT_PATH), size)
         widths = [font.getlength(t) for t in lines]
-        if max(widths) <= TEXT_MAX_W or size <= 36:
+        if max(widths) <= max_w or size <= 36:
             break
         size -= 2
-    img = Image.new("RGBA", (OUT_W, OUT_H), (0, 0, 0, 0))
+    img = Image.new("RGBA", (fw, fh), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    stroke, lh, y = max(3, round(size * 0.09)), round(size * 1.3), round(OUT_H * y_ratio)
+    stroke, lh, y = max(3, round(size * 0.09)), round(size * 1.3), round(fh * y_ratio)
     for i, (t, w) in enumerate(zip(lines, widths)):
-        x = (OUT_W - w) / 2
+        x = {"left": TEXT_MARGIN, "right": fw - TEXT_MARGIN - w}.get(align, (fw - w) / 2)
         d.text((x + 3, y + i * lh + 4), t, font=font, fill=(0, 0, 0, 150), stroke_width=stroke,
                stroke_fill=(0, 0, 0, 150))
         d.text((x, y + i * lh), t, font=font, fill=color, stroke_width=stroke, stroke_fill="black")
     img.save(path)
     return {"size": size, "y": y, "height": lh * len(lines), "max_width": round(max(widths)),
-            "overflow": max(widths) > TEXT_MAX_W}
+            "overflow": max(widths) > max_w}
 
 
 # --------------------------------------------------------------------- audio
@@ -126,13 +152,20 @@ def probe_duration(path: Path) -> float:
     return float(r.stdout.decode().strip())
 
 
-def join_narration(parts: list[str], out: Path, pause: float, tail: float) -> tuple[float, list[dict[str, Any]]]:
-    """Join narration parts with pauses into a 48 kHz mono WAV. Returns (total seconds, per-part timing)."""
-    timing, pos = [], 0
+def join_narration(parts: list[str], out: Path, pause: float, tail: float,
+                   pause_before: dict[int, float] | None = None) -> tuple[float, list[dict[str, Any]]]:
+    """Join narration parts with pauses into a 48 kHz mono WAV. Returns (total seconds, per-part timing).
+
+    ``pause_before``: part index -> its own silence before that part (chapter starts, also before part 0).
+    """
+    timing, before = [], pause_before or {}
+    lead = round(before.get(0, 0) * SR)
+    pos = lead
     with wave.open(str(out), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
         w.setframerate(SR)
+        w.writeframes(b"\0\0" * lead)
         for i, p in enumerate(parts):
             pcm = _run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(p), "-ac", "1", "-ar", str(SR),
                         "-f", "s16le", "-"]).stdout
@@ -142,7 +175,7 @@ def join_narration(parts: list[str], out: Path, pause: float, tail: float) -> tu
             w.writeframes(pcm)
             timing.append({"source": str(p), "start_seconds": round(pos / SR, 3),
                            "end_seconds": round((pos + n) / SR, 3)})
-            gap = round((pause if i < len(parts) - 1 else tail) * SR)
+            gap = round((before.get(i + 1, pause) if i < len(parts) - 1 else tail) * SR)
             w.writeframes(b"\0\0" * gap)
             pos += n + gap
     return pos / SR, timing
@@ -217,11 +250,21 @@ class AudioStoryCompose(BaseTool):
                       "description": "Background clips in viewing order; the first one is the opening shot"},
             "cuts": {"type": "array", "items": {"type": "object"},
                      "description": "Cut list from a plan_only call; rendered as given instead of planning from clips"},
+            "aspect": {"type": "string", "enum": list(SIZES), "default": "9:16",
+                       "description": "16:9 for the full story on YouTube; give landscape clips"},
+            "cards": {"type": "array", "items": {"type": "object", "required": ["path", "before_part"], "properties": {
+                "path": {"type": "string", "description": "Picture in the output aspect, e.g. the episode cover"},
+                "before_part": {"type": "integer", "minimum": 0, "description": "Index of the narration part it opens"},
+                "pause": {"type": "number", "default": 1.6, "description": "Silence before that part"}}},
+                      "description": "Chapter cards: still pictures with a slow zoom, without the fixed text"},
+            "card_seconds": {"type": "number", "default": 5.0},
             "plan_only": {"type": "boolean", "default": False},
             "output_path": {"type": "string", "description": "Required unless plan_only"},
             "fixed_text": {"type": "array", "items": {"type": "string"}, "maxItems": 3,
                            "description": "CTA lines kept on screen for the whole video"},
-            "text_y": {"type": "number", "default": 0.2, "minimum": 0.08, "maximum": 0.7},
+            "text_y": {"type": "number", "default": 0.2, "minimum": 0.03, "maximum": 0.9},
+            "text_size": {"type": "integer", "default": 66, "minimum": 30},
+            "text_align": {"type": "string", "enum": ["left", "center", "right"], "default": "center"},
             "text_color": {"type": "string", "default": "#FFE15A"},
             "pause_seconds": {"type": "number", "default": 0.35, "description": "Silence between narration parts"},
             "tail_seconds": {"type": "number", "default": 0.8},
@@ -240,7 +283,8 @@ class AudioStoryCompose(BaseTool):
     resource_profile = ResourceProfile(cpu_cores=4, ram_mb=2048, vram_mb=0, disk_mb=4000, network_required=False)
     retry_policy = RetryPolicy(max_retries=1, retryable_errors=["FFmpeg error"])
     resume_support = ResumeSupport.FROM_START
-    idempotency_key_fields = ["narration_parts", "clips", "cuts", "fixed_text", "text_y", "text_color",
+    idempotency_key_fields = ["narration_parts", "clips", "cuts", "cards", "card_seconds", "aspect", "fixed_text", "text_y",
+                              "text_size", "text_align", "text_color",
                               "pause_seconds", "tail_seconds", "segment_min", "segment_max", "music_path",
                               "music_below_voice", "loudness", "seed", "crf"]
     side_effects = ["writes the finished video and <output>.story.json"]
@@ -261,6 +305,14 @@ class AudioStoryCompose(BaseTool):
             return ToolResult(success=False, error="Give clips (to plan) or cuts (to render a plan)")
         sources = [c["path"] for c in inputs.get("clips") or []] + [c["source"] for c in inputs.get("cuts") or []]
         music = inputs.get("music_path")
+        cards = inputs.get("cards") or []
+        sources += [c["path"] for c in cards]
+        aspect = inputs.get("aspect") or "9:16"
+        if aspect not in SIZES:
+            return ToolResult(success=False, error=f"aspect must be one of {list(SIZES)}")
+        W, H = SIZES[aspect]
+        if any(not 0 <= c["before_part"] < len(parts) for c in cards):
+            return ToolResult(success=False, error="cards: before_part is outside narration_parts")
         missing = sorted({str(p) for p in parts + sources + ([music] if music else []) if not Path(p).is_file()})
         if missing:
             return ToolResult(success=False, error=f"Files not found: {', '.join(missing[:5])}")
@@ -270,7 +322,8 @@ class AudioStoryCompose(BaseTool):
                 tmp = Path(td)
                 voice = tmp / "voice.wav"
                 total, timing = join_narration(parts, voice, float(inputs.get("pause_seconds", 0.35)),
-                                               float(inputs.get("tail_seconds", 0.8)))
+                                               float(inputs.get("tail_seconds", 0.8)),
+                                               {c["before_part"]: float(c.get("pause", 1.6)) for c in cards})
                 cuts = inputs.get("cuts")
                 if cuts:
                     cuts = [{**c, "frames": round((c["out_seconds"] - c["in_seconds"]) * FPS)} for c in cuts]
@@ -281,7 +334,10 @@ class AudioStoryCompose(BaseTool):
                 else:
                     clips = [{**c, "duration": probe_duration(Path(c["path"]))} for c in inputs["clips"]]
                     cuts = plan_cuts(clips, total, float(inputs.get("segment_min", 3.0)),
-                                     float(inputs.get("segment_max", 5.0)), int(inputs.get("seed", 1)))
+                                     float(inputs.get("segment_max", 5.0)), int(inputs.get("seed", 1)),
+                                     [{"path": c["path"], "seconds": float(inputs.get("card_seconds", 5.0)),
+                                       "start": timing[c["before_part"] - 1]["end_seconds"] + 0.2
+                                       if c["before_part"] else 0.0} for c in cards])
                 plan = {"total_duration_seconds": round(total, 3), "narration": timing, "cuts": cuts,
                         "distinct_clips": len({c["source"] for c in cuts})}
                 if plan_only:
@@ -294,19 +350,28 @@ class AudioStoryCompose(BaseTool):
                 if lines:
                     png = tmp / "text.png"
                     text_info = render_text_png(lines, png, y_ratio=float(inputs.get("text_y", 0.2)),
-                                                color=inputs.get("text_color", "#FFE15A"))
+                                                color=inputs.get("text_color", "#FFE15A"), frame=(W, H),
+                                                size=int(inputs.get("text_size", 66)),
+                                                align=inputs.get("text_align", "center"))
 
                 def encode(job: tuple[int, dict[str, Any]]) -> Path:
                     i, c = job
                     seg = tmp / f"seg_{i:05d}.mp4"
                     fx = float(c.get("focus_x", 0.5))
-                    g = (f"[0:v]fps={FPS},scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=increase:flags=lanczos"
+                    g = (f"[0:v]fps={FPS},scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos"
                          ":out_color_matrix=bt709:out_range=tv,"
-                         f"crop={OUT_W}:{OUT_H}:x='min(max(iw*{fx}-{OUT_W / 2},0),iw-{OUT_W})':y=(ih-{OUT_H})/2,"
+                         f"crop={W}:{H}:x='min(max(iw*{fx}-{W / 2},0),iw-{W})':y=(ih-{H})/2,"
                          "setsar=1")
                     cmd = ["ffmpeg", "-v", "error", "-y", "-nostdin", "-ss", f"{c['in_seconds']:.3f}",
                            "-i", str(c["source"])]
-                    if png:
+                    if c.get("still"):                 # zoom on a 2x picture, or the slow move trembles
+                        n = c["frames"]
+                        cmd = ["ffmpeg", "-v", "error", "-y", "-nostdin", "-i", str(c["source"])]
+                        g = (f"[0:v]scale={2 * W}:{2 * H}:force_original_aspect_ratio=increase:flags=lanczos"
+                             f":out_color_matrix=bt709:out_range=tv,crop={2 * W}:{2 * H},"
+                             f"zoompan=z='1+0.05*on/{n}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d={n}:s={W}x{H}:fps={FPS},"
+                             "setsar=1")
+                    elif png:
                         cmd += ["-i", str(png)]
                         g += "[b];[b][1:v]overlay=0:0:format=yuv420"
                     cmd += ["-filter_complex", g + f",{COLOR}[v]", "-map", "[v]", "-an",
@@ -330,7 +395,7 @@ class AudioStoryCompose(BaseTool):
             return ToolResult(success=False, error=str(e))
 
         actual = probe_duration(out)
-        report = {"output": str(out), "resolution": f"{OUT_W}x{OUT_H}", "fps": FPS,
+        report = {"output": str(out), "resolution": f"{W}x{H}", "fps": FPS,
                   "duration_seconds": round(actual, 3), "fixed_text": text_info,
                   "music": {"path": str(music), "gain_db": gain} if music else None, **plan}
         rp = Path(str(out) + ".story.json")

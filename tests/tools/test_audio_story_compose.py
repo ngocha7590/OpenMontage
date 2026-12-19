@@ -112,3 +112,49 @@ def test_plan_then_render(tmp_path):
 
     stale = tool.execute({"narration_parts": parts[:1], "cuts": plan.data["cuts"], "output_path": str(out)})
     assert not stale.success and "plan again" in stale.error
+
+
+def test_cards_interrupt_the_footage_and_keep_the_total():
+    cuts = sc.plan_cuts(CLIPS, 60, 3, 5, seed=1, cards=[{"path": "k2.png", "start": 30.1, "seconds": 5},
+                                                        {"path": "k1.png", "start": 0, "seconds": 5}])
+    assert sum(c["frames"] for c in cuts) == 60 * sc.FPS
+    assert [c["source"] for c in cuts if c.get("still")] == ["k1.png", "k2.png"] and cuts[0]["still"]
+    before = sum(c["frames"] for c in cuts[:[c["source"] for c in cuts].index("k2.png")])
+    assert before == round(30.1 * sc.FPS)
+    with pytest.raises(ValueError, match="overlaps"):
+        sc.plan_cuts(CLIPS, 60, cards=[{"path": "a", "start": 0, "seconds": 5}, {"path": "b", "start": 3, "seconds": 5}])
+
+
+def test_footage_not_seen_yet_is_used_before_anything_repeats():
+    cuts = sc.plan_cuts([{"path": "a", "duration": 12.0}, {"path": "b", "duration": 12.0}], 40, 4, 7, seed=3)
+    seen = {}
+    for c in cuts[:4]:                                 # 11.4 s each: two visits fit without a repeat
+        assert all(c["in_seconds"] >= y - 1e-3 or c["out_seconds"] <= x + 1e-3 for x, y in seen.get(c["source"], []))
+        seen.setdefault(c["source"], []).append((c["in_seconds"], c["out_seconds"]))
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required")
+def test_landscape_render_with_chapter_card(tmp_path):
+    from PIL import Image
+
+    def ff(*a):
+        subprocess.run(["ffmpeg", "-v", "error", "-y", *a], check=True)
+
+    parts = []
+    for i in range(2):
+        ff("-f", "lavfi", "-i", f"sine=frequency={300 + 200 * i}:duration=1.2:sample_rate=24000", str(tmp_path / f"n{i}.wav"))
+        parts.append(str(tmp_path / f"n{i}.wav"))
+    ff("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=4", "-pix_fmt", "yuv420p", str(tmp_path / "c.mp4"))
+    Image.new("RGB", (320, 180), "#a04020").save(tmp_path / "k.png")
+    out = tmp_path / "o.mp4"
+    job = {"narration_parts": parts, "aspect": "16:9", "card_seconds": 1, "fixed_text": ["Kênh"], "text_size": 40,
+           "text_align": "right", "text_y": 0.05, "segment_min": 1, "segment_max": 2, "output_path": str(out),
+           "clips": [{"path": str(tmp_path / "c.mp4")}],
+           "cards": [{"path": str(tmp_path / "k.png"), "before_part": i, "pause": 0.6} for i in (0, 1)]}
+    r = sc.AudioStoryCompose().execute(job)
+    assert r.success, r.error
+    assert [n["start_seconds"] for n in r.data["narration"]] == pytest.approx([0.6, 2.4], abs=0.01)
+    v = json.loads(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_streams", "-of", "json", str(out)],
+                                  capture_output=True, text=True, check=True).stdout)["streams"][0]
+    assert (v["width"], v["height"]) == (1920, 1080)
+    assert float(v["duration"]) == pytest.approx(r.data["total_duration_seconds"], abs=0.08)

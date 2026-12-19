@@ -24,6 +24,10 @@ Record who wrote the story and whether the user may publish an adaptation. If it
 
 `brief.metadata` holds: `source_path`, `rights`, `part`, `voice`, `footage_theme`, `fixed_text`, `music_plan`, `sample_path`.
 
+### Runtime (say it, do not pick it silently)
+
+`render_runtime` is `ffmpeg` here: `audio_story_compose` cuts plain footage under one fixed text block. Per `AGENT_GUIDE.md` → "Present Both Composition Runtimes", tell the user so when presenting the brief: Remotion and hyperframes are available choices, but this format has no animated captions or motion graphics for them to draw, so they only add render time. Record a `render_runtime_selection` decision in `decision_log` with both as rejected options and that reason. If the user wants animated captions or graphics, the choice is open again.
+
 ## 3. The Sample
 
 1. Take the real opening: the hook plus the call to action, about 60 s.

@@ -36,7 +36,7 @@ from tools.base_tool import (
 
 NEEDS_EYES = [
     "No text, logo or watermark from another channel in the footage",
-    "No face as the subject; the subject survives the 9:16 crop",
+    "No face as the subject; the subject survives the crop",
     "On-screen line readable on the lightest and the darkest shots",
 ]
 
@@ -378,7 +378,8 @@ class AudioStoryAudit(BaseTool):
         has_audio = any(s["codec_type"] == "audio" for s in p["streams"])
         n, _, d = v["r_frame_rate"].partition("/")
         fps, dur = float(n) / float(d or 1), float(p["format"]["duration"])
-        out = [check("format", "pass" if (v["width"], v["height"]) == (1080, 1920) and has_audio else "fail",
+        out = [check("format", "pass" if (v["width"], v["height"]) in ((1080, 1920), (1920, 1080))
+                     and f"{v['width']}x{v['height']}" == report.get("resolution") and has_audio else "fail",
                      f"{v['width']}x{v['height']}, {fps:g} fps, audio {'yes' if has_audio else 'missing'}")]
         gap = abs(dur - report["total_duration_seconds"])
         out.append(check("length", "pass" if gap <= 0.2 else "fail",
