@@ -1,0 +1,202 @@
+name: cat-tv
+version: "0.1"
+description: >
+  Long "cat TV" videos: AI-generated clips of birds and squirrels that never stop moving,
+  over bird song and nature sound, for cats to watch. About two hundred short clips make
+  one loop of 10-20 minutes; the loop is stream-copied up to one hour at 1080p60.
+  There is no voice, no text and no story. A one-minute sample is approved before the
+  full set of clips is generated.
+category: custom
+stability: beta
+default_checkpoint_policy: guided
+
+extensions:
+  custom_scripts: true
+  custom_playbooks: true
+  custom_skills: true
+  custom_tools: true
+
+required_skills:
+  - pipelines/cat-tv/executive-producer
+  - pipelines/cat-tv/idea-director
+  - pipelines/cat-tv/script-director
+  - pipelines/cat-tv/asset-director
+  - pipelines/cat-tv/edit-director
+  - pipelines/cat-tv/compose-director
+  - pipelines/cat-tv/audit-director
+  - pipelines/cat-tv/publish-director
+  - meta/reviewer
+  - meta/checkpoint-protocol
+
+orchestration:
+  mode: executive-producer
+  skill: pipelines/cat-tv/executive-producer
+  budget_default_usd: 0.00
+  max_revisions_per_stage: 3
+  max_send_backs: 3
+  max_wall_time_minutes: 480
+
+compatible_playbooks:
+  recommended:
+    - clean-professional
+  also_works: []
+  custom_allowed: true
+
+stages:
+  - name: idea
+    skill: pipelines/cat-tv/idea-director
+    required_artifacts_in: []
+    optional_artifacts_in:
+      - source_media_review
+    produces:
+      - brief
+      - decision_log
+    tools_available:
+      - cat_tv_clipgen
+      - cat_tv_audit
+      - cat_tv_compose
+      - freesound_music
+      - pixabay_music
+    checkpoint_required: true
+    human_approval_default: true
+    review_focus:
+      - Species, scene and season are named; each can be drawn at close range
+      - The sample uses real generated clips and a real sound bed, not placeholders
+      - No clip, sound or idea is taken from another channel's cat-tv video
+      - The gate states how many clips the full loop needs and how long they will take
+    success_criteria:
+      - Schema-valid brief artifact
+      - Sample video exists and its path is in brief.metadata.sample_path
+    sub_stages:
+      - name: sample
+        description: "About one minute: 10-12 real clips and the real sound bed, 1080p60"
+        human_approval_default: true
+        tools_available: [cat_tv_clipgen, cat_tv_audit, cat_tv_compose]
+        review_focus:
+          - "Every clip shows an animal that moves in the first two seconds"
+          - "The animal is large in frame and its body looks right"
+
+  - name: script
+    skill: pipelines/cat-tv/script-director
+    required_artifacts_in:
+      - brief
+    produces:
+      - script
+    tools_available: []
+    checkpoint_required: true
+    human_approval_default: true
+    review_focus:
+      - One section per clip to generate, each with species, look, one action and a close framing
+      - Mix of species and actions; no two neighbouring shots alike
+      - No small or distant animals; no people; no text
+    success_criteria:
+      - Schema-valid script artifact (section.text is the subject line sent to the generator)
+      - Number of shots is at least loop length divided by 5 s, times 1.5
+
+  - name: assets
+    skill: pipelines/cat-tv/asset-director
+    required_artifacts_in:
+      - script
+      - brief
+    produces:
+      - asset_manifest
+    required_tools:
+      - cat_tv_clipgen
+      - cat_tv_audit
+    tools_available:
+      - cat_tv_clipgen
+      - cat_tv_audit
+      - freesound_music
+      - pixabay_music
+      - audio_enhance
+    checkpoint_required: true
+    human_approval_default: true
+    review_focus:
+      - Every approved clip passed the motion check and was looked at on a contact sheet
+      - Enough approved clips for the loop; the pass rate was measured, not assumed
+      - Sound bed is licensed for commercial reuse; source URL and licence recorded
+      - Every clip lists its prompt, seed and model
+    success_criteria:
+      - Schema-valid asset_manifest artifact
+      - All referenced asset files exist on disk
+
+  - name: edit
+    skill: pipelines/cat-tv/edit-director
+    required_artifacts_in:
+      - script
+      - asset_manifest
+    produces:
+      - edit_decisions
+    required_tools:
+      - cat_tv_compose
+    tools_available:
+      - cat_tv_compose
+    checkpoint_required: true
+    human_approval_default: false
+    review_focus:
+      - Cut list covers the loop exactly and no clip repeats before the pool is used up
+      - No two neighbouring cuts share a source
+    success_criteria:
+      - Schema-valid edit_decisions artifact with render_runtime ffmpeg
+
+  - name: compose
+    skill: pipelines/cat-tv/compose-director
+    required_artifacts_in:
+      - edit_decisions
+      - asset_manifest
+    produces:
+      - render_report
+    required_tools:
+      - cat_tv_compose
+    tools_available:
+      - cat_tv_compose
+    checkpoint_required: true
+    human_approval_default: false
+    review_focus:
+      - The approved cut list was rendered unchanged
+    success_criteria:
+      - Schema-valid render_report artifact
+      - Output file exists, is 1920x1080 at 60 fps and matches the target length within 5 percent
+
+  - name: audit
+    skill: pipelines/cat-tv/audit-director
+    required_artifacts_in:
+      - render_report
+      - asset_manifest
+    optional_artifacts_in:
+      - brief
+      - script
+    produces:
+      - final_review
+    required_tools:
+      - cat_tv_audit
+    tools_available:
+      - cat_tv_audit
+    checkpoint_required: true
+    human_approval_default: false
+    review_focus:
+      - Every failed check was fixed at its source and the audit was run again on the new render
+      - Skipped checks are reported as not checked, never as passed
+      - The contact sheet was looked at for deformed animals, vanishing animals and foreign text
+    success_criteria:
+      - Schema-valid final_review artifact with status pass
+      - Audit report saved as artifacts/audit_final.json
+
+  - name: publish
+    skill: pipelines/cat-tv/publish-director
+    required_artifacts_in:
+      - render_report
+      - final_review
+    optional_artifacts_in:
+      - brief
+      - script
+    produces:
+      - publish_log
+    tools_available: [export_bundle, thumbnail_compose, image_selector]
+    checkpoint_required: true
+    human_approval_default: true
+    review_focus:
+      - Title and description do not claim a species the footage does not clearly show
+      - Disclosure that the footage is AI-generated; licences of the sound bed are listed for the owner
+    success_criteria:
+      - Schema-valid publish_log artifact
